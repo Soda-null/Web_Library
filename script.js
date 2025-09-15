@@ -30,15 +30,37 @@ document.addEventListener('DOMContentLoaded', () => {
     ];
 
     // ===============================================
-    //   修改：初始化数据时，如果本地存储为空，则使用上面的默认列表
+    //   修改：初始化数据使用安全读取，损坏时回退默认列表
     // ===============================================
-    let categories = JSON.parse(localStorage.getItem('myLinkCategories')) || defaultCategories;
+    function safeLoad(key, fallback) {
+        try {
+            const raw = localStorage.getItem(key);
+            if (!raw) return fallback;
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed)) return fallback;
+            return parsed;
+        } catch (e) {
+            console.warn('本地数据损坏，已回退默认数据并清理。');
+            try { localStorage.removeItem(key); } catch (_) {}
+            return fallback;
+        }
+    }
+
+    function safeSave(key, value) {
+        try {
+            localStorage.setItem(key, JSON.stringify(value));
+        } catch (e) {
+            console.warn('保存到本地失败：', e);
+        }
+    }
+
+    let categories = safeLoad('myLinkCategories', defaultCategories);
 
     
     // --- 以下所有代码保持原样，无需改动 ---
 
     function saveData() {
-        localStorage.setItem('myLinkCategories', JSON.stringify(categories));
+        safeSave('myLinkCategories', categories);
     }
 
     function render() {
@@ -82,6 +104,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const linkAnchor = document.createElement('a');
                 linkAnchor.href = link.url;
                 linkAnchor.target = '_blank';
+                linkAnchor.rel = 'noopener noreferrer';
                 linkAnchor.textContent = link.url;
                 cellUrl.appendChild(linkAnchor);
                 
@@ -116,7 +139,22 @@ document.addEventListener('DOMContentLoaded', () => {
     function addLink() {
         const categoryName = categoryNameInput.value.trim();
         const linkName = linkNameInput.value.trim();
-        const linkUrl = linkUrlInput.value.trim();
+        let linkUrl = linkUrlInput.value.trim();
+
+        // URL 标准化与校验：补全协议/拒绝危险协议
+        if (linkUrl && !/^https?:\/\//i.test(linkUrl)) {
+            linkUrl = 'https://' + linkUrl;
+        }
+        try {
+            const u = new URL(linkUrl);
+            if (!/^https?:$/i.test(u.protocol)) {
+                alert('只支持 http/https 链接');
+                return;
+            }
+        } catch (_) {
+            alert('请输入有效的链接地址');
+            return;
+        }
 
         if (!categoryName || !linkName || !linkUrl) {
             alert('请填写所有字段！');
@@ -126,7 +164,16 @@ document.addEventListener('DOMContentLoaded', () => {
         let existingCategory = categories.find(c => c.name.toLowerCase() === categoryName.toLowerCase());
 
         if (existingCategory) {
-            existingCategory.links.push({ name: linkName, url: linkUrl });
+            // 去重：同名或同 URL 不重复添加
+            const exists = existingCategory.links.some(l => l.name.toLowerCase() === linkName.toLowerCase() || l.url === linkUrl);
+            if (!exists) {
+                existingCategory.links.push({ name: linkName, url: linkUrl });
+                // 分类内按名称排序
+                existingCategory.links.sort((a, b) => a.name.localeCompare(b.name));
+            } else {
+                alert('该链接已存在（名称或 URL 重复）');
+                return;
+            }
         } else {
             categories.push({
                 name: categoryName,
